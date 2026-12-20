@@ -1,0 +1,139 @@
+# iOS 云构建：在 GitHub 的 macOS 26 运行器上编译「言有物」，产出未签名 IPA
+#
+# 流程：编译 llama.cpp（有缓存则跳过）→ Xcode 归档（不签名、不嵌 3.3 GB 资源）→ 打包成未签名 IPA 作为 artifact
+# 之后在 Windows 上：下载 artifact → 用 scripts/make_full_ipa.py 注入 EngineAssets → Sideloadly 侧载安装
+# 详细步骤见 README_IOS.md「没有 Mac：GitHub 云构建 + Windows 侧载」。
+#
+# 说明：
+#   · 首次运行要克隆并编译 llama.cpp（约 10–25 分钟）；之后命中缓存，一次构建约 3–6 分钟。
+#   · 仓库里不放 kb.sqlite / model-*.gguf（.gitignore 已忽略），所以这里设置 YYW_ALLOW_MISSING_ASSETS=1
+#     让 embed_assets.sh 跳过资源嵌入；模型在 Windows 侧注入未签名 IPA。
+#   · 免费额度：公开仓库不限分钟数；私有仓库每月 2000 分钟，macOS 运行器按 10 倍计费（≈200 分钟/月）。
+
+name: iOS 云构建（未签名 IPA）
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths-ignore:
+      - "README_IOS.md"
+      - ".gitignore"
+      - "docs/**"
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LLAMA_COMMIT: f5e6915c28f10330885fcb9243a93ae98d3115ab
+
+jobs:
+  build:
+    name: 编译并打包未签名 IPA
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      # 仓库不含 3.3 GB 资源：跳过资源嵌入（App 启动后会提示缺少知识库，注入后就正常）
+      YYW_ALLOW_MISSING_ASSETS: "1"
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 确认 Xcode 26 与 iOS 26 SDK
+        run: |
+          set -euo pipefail
+          echo "已安装的 Xcode："
+          ls -d /Applications/Xcode*.app || true
+          # macos-26 镜像默认 Xcode 即最新的 Xcode 26.x；若默认不是 26，则挑一个 26.x 并切换
+          VER="$(xcodebuild -version | head -1 | awk '{print $2}')"
+          case "$VER" in
+            26.*) echo "默认 Xcode 为 $VER" ;;
+            *)
+              CAND="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort | tail -1 || true)"
+              [ -n "$CAND" ] || { echo "::error::未找到 Xcode 26，请检查 macos-26 镜像"; exit 1; }
+              sudo xcode-select -s "$CAND"
+              echo "已切换到 $CAND"
+              ;;
+          esac
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "cmake: $(cmake --version | head -1)"
+
+      - name: 缓存 llama.cpp 引擎产物
+        id: llama-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            Frameworks/LLama.xcframework
+            Frameworks/include
+          key: llama-${{ env.LLAMA_COMMIT }}-${{ runner.os }}-${{ hashFiles('scripts/setup_engine.sh') }}
+
+      - name: 编译 llama.cpp（首次约 10–25 分钟）
+        if: steps.llama-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: bash scripts/setup_engine.sh
+
+      - name: 查看引擎产物
+        run: |
+          ls -la Frameworks
+          ls -la Frameworks/LLama.xcframework 2>/dev/null || true
+          cat Frameworks/include/LLAMA_BUILD_INFO.txt || true
+
+      - name: 编译 App（未签名归档）
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project YanYouWu.xcodeproj \
+            -scheme YanYouWu \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/YanYouWu.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive 2>&1 | tee "$RUNNER_TEMP/archive.log"
+
+      - name: 打包未签名 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/YanYouWu.xcarchive/Products/Applications/YanYouWu.app"
+          if [ ! -d "$APP" ]; then
+            echo "::error::归档里没有找到 YanYouWu.app，归档内容："
+            find "$RUNNER_TEMP/YanYouWu.xcarchive" -maxdepth 4 | head -50
+            exit 1
+          fi
+          ls -la "$APP"
+          echo "--- Info.plist 摘要 ---"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleShortVersionString" -c "Print :MinimumOSVersion" -c "Print :CFBundleDisplayName" "$APP/Info.plist" || true
+          rm -rf "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/YanYouWu-unsigned.ipa"
+          mkdir -p "$RUNNER_TEMP/Payload"
+          ditto "$APP" "$RUNNER_TEMP/Payload/YanYouWu.app"
+          rm -rf "$RUNNER_TEMP/Payload/YanYouWu.app/_CodeSignature"
+          (cd "$RUNNER_TEMP" && zip -qry -n .gguf:.sqlite YanYouWu-unsigned.ipa Payload)
+          ls -lh "$RUNNER_TEMP/YanYouWu-unsigned.ipa"
+          shasum -a 256 "$RUNNER_TEMP/YanYouWu-unsigned.ipa" | tee "$RUNNER_TEMP/YanYouWu-unsigned.ipa.sha256"
+
+      - name: 上传未签名 IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: YanYouWu-unsigned-ipa
+          path: ${{ runner.temp }}/YanYouWu-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 失败时上传构建日志
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-logs
+          path: |
+            ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
+          retention-days: 14

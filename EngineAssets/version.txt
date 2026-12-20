@@ -1,0 +1,1 @@
+models-v10-library-20261220|559349760|model-2b.gguf:1280835840|model-1.7b.gguf:1107409472|model-0.8b.gguf:532517120

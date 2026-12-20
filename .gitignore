@@ -1,0 +1,19 @@
+# 构建产物与本地中间文件
+build/
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+
+# 引擎资源（体积大，由 scripts/sync_assets.sh 从 Android 工程同步，不入库）
+EngineAssets/*.sqlite
+EngineAssets/*.gguf
+
+# llama.cpp 构建产物（由 scripts/setup_engine.sh 生成，不入库）
+Frameworks/LLama.xcframework/
+Frameworks/include/
+
+# Python
+__pycache__/
+*.pyc
