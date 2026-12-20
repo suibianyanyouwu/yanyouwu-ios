@@ -33,7 +33,7 @@ struct LibraryDrawer: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background {
-            UnevenRoundedRectangle(topTrailingRadius: 30, bottomTrailingRadius: 30, style: .continuous)
+            UnevenRoundedRectangle(bottomTrailingRadius: 30, topTrailingRadius: 30, style: .continuous)
                 .fill(.regularMaterial)
                 .ignoresSafeArea()
                 .shadow(color: .black.opacity(0.24), radius: 30, x: 10, y: 0)

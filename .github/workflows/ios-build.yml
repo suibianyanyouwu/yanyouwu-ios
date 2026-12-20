@@ -81,6 +81,15 @@ jobs:
           ls -la Frameworks/LLama.xcframework 2>/dev/null || true
           cat Frameworks/include/LLAMA_BUILD_INFO.txt || true
 
+      - name: 保存 llama.cpp 引擎缓存（即使后面的编译失败也保存，避免重复编译 20 分钟）
+        if: always() && steps.llama-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            Frameworks/LLama.xcframework
+            Frameworks/include
+          key: llama-${{ env.LLAMA_COMMIT }}-${{ runner.os }}-${{ hashFiles('scripts/setup_engine.sh') }}
+
       - name: 编译 App（未签名归档）
         shell: bash
         run: |

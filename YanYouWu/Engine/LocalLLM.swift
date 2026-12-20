@@ -79,7 +79,7 @@ final class LocalLLM: @unchecked Sendable {
 
     /// 同步生成。返回值与原生一致：>=0 生成的 token 数；-1 解码失败；-2 prompt 超上下文；-3 内存不足；-10 未集成 llama.cpp
     @discardableResult
-    func generate(prompt: String, maxTokens: Int, onDelta: (String) -> Void) -> Int {
+    func generate(prompt: String, maxTokens: Int, onDelta: @escaping (String) -> Void) -> Int {
         lock.lock()
         let e = engine
         lock.unlock()
