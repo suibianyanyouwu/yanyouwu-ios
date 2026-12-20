@@ -159,7 +159,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/scripts/embed_assets.sh\"\n";
+			shellScript = "/bin/bash \"${SRCROOT}/scripts/embed_assets.sh\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
